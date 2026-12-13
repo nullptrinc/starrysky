@@ -14,7 +14,7 @@
     compositor itself.
   </description>
 
-  <interface name="starry_system_v1" version="1">
+  <interface name="starry_system_v1" version="3">
     <enum name="layer">
       <entry name="home" value="0" summary="below applications: wallpaper and icons"/>
       <entry name="overlay" value="1" summary="above applications: status bar, indicators"/>
@@ -69,6 +69,23 @@
       </description>
       <arg name="y" type="int"/>
     </event>
+    <event name="keyboard" since="2">
+      <description summary="show an input panel, or hide it for serial zero">
+        Echo the serial with each key to discard touches from an old focus.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="numeric" type="uint"/>
+    </event>
+    <request name="key" since="2">
+      <description summary="commit UTF-8, backspace or return"/>
+      <arg name="serial" type="uint"/>
+      <arg name="text" type="string"/>
+    </request>
+    <request name="move_cursor" since="3">
+      <description summary="send horizontal arrow steps to the current editor"/>
+      <arg name="serial" type="uint"/>
+      <arg name="steps" type="int"/>
+    </request>
   </interface>
 
   <interface name="starry_layer_surface_v1" version="1">

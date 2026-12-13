@@ -3,7 +3,7 @@
  * The status bar battery, drawn from an Inkscape sheet (data/icons/battery.svg).
  * battery.map, made by tools/svg-layers.py, names each layer's shapes:
  * "base" is the empty battery, the *_overlay layers are level fills,
- * "lightning" marks charging and percents_white/N, percents_black/N are digits.
+ * "lightning" marks charging. The percentage uses the clock’s bold font.
  * Each part is rasterized with NanoSVG at the size the bar needs. The state
  * comes from Constellation: /blinks/power/battery and /blinks/power/saver.
  */
@@ -84,9 +84,9 @@ bool battery_load(const char *svg_path, const char *map_path) {
 	}
 	fclose(map);
 	rasterizer = nsvgCreateRasterizer();
-	bool ok = find_part("base") && find_part("percents_black/0");
+	bool ok = find_part("base") != NULL;
 	if (!ok) {
-		sb_log("Battery art lacks the base or digit layers");
+		sb_log("Battery art lacks the base layer");
 	}
 	return ok;
 }
@@ -146,58 +146,46 @@ double battery_draw(struct canvas *canvas, double right, double top, double heig
 		state->level <= 20 ? "red_overlay" :
 		dark ? "white_overlay" : "black_overlay";
 	struct part *overlay = find_part(fill);
+	double bar_width = width;
 	if (overlay && overlay->count > 0) {
 		/* The first shape is the bar; the cap only fills at 100%. */
 		const float *bar = overlay->shapes[0]->bounds;
-		double bar_width = (bar[2] - bar[0]) * scale;
+		bar_width = (bar[2] - bar[0]) * scale;
 		double clip = state->level >= 100 ? -1 : bar_width * state->level / 100.0;
 		draw_part(canvas, overlay, left, top, scale, false, clip);
 	}
 
-	/* The percentage, centred on the bar, in the colour opposite the fill. */
-	const char *set = dark ? "percents_black" : "percents_white";
-	char digits[8], name[64];
+	/* Centre the number and plug indicator together, excluding the terminal. */
+	char digits[8];
 	snprintf(digits, sizeof(digits), "%d", state->level);
-	snprintf(name, sizeof(name), "%s/0", set);
-	struct part *zero = find_part(name);
-	if (zero) {
-		double glyph_height = height * 0.55;
-		double glyph_scale = glyph_height / part_height(zero);
-		double gap = glyph_height * 0.08;
-		double total = 0;
-		for (const char *d = digits; *d; d++) {
-			snprintf(name, sizeof(name), "%s/%c", set, *d);
-			struct part *glyph = find_part(name);
-			total += glyph ? part_width(glyph) * glyph_scale + gap : 0;
-		}
-		total -= gap;
-		double bar_width = overlay && overlay->count ?
-			(overlay->shapes[0]->bounds[2] - overlay->shapes[0]->bounds[0]) * scale : width;
-		double x = left + (bar_width - total) / 2;
-		double baseline = top + (height + glyph_height) / 2;
-		for (const char *d = digits; *d; d++) {
-			snprintf(name, sizeof(name), "%s/%c", set, *d);
-			struct part *glyph = find_part(name);
-			if (!glyph) {
-				continue;
-			}
-			draw_part(canvas, glyph, x, baseline - part_height(glyph) * glyph_scale,
-				glyph_scale, false, -1);
-			x += part_width(glyph) * glyph_scale + gap;
-		}
+	double size = height * 31.0 / 36.0;
+	struct part *bolt = state->plugged && state->level < 100 ? find_part("lightning_white") : NULL;
+	double bolt_scale = bolt ? height * 0.68 / part_height(bolt) : 0;
+	double bolt_width = bolt ? part_width(bolt) * bolt_scale : 0;
+	double gap = bolt ? height * 0.06 : 0;
+	double text_width = canvas_text_width(true, size, digits);
+	double available = bar_width - height * 0.28 - bolt_width - gap;
+	if (bolt && text_width > available) {
+		size *= available / text_width;
+		text_width = canvas_text_width(true, size, digits);
 	}
+	double x = left + (bar_width - text_width - gap - bolt_width) / 2;
+	if (bolt) {
+		draw_part(canvas, bolt, x + text_width + gap, top + height * 0.16,
+			bolt_scale, dark, -1);
+	}
+	double baseline = top + height / 2 + size * 0.34;
+	canvas_text(canvas, true, size, x, baseline, dark ? 0xff12141a : 0xffffffff, digits);
+	return width;
+}
 
-	/* The charging bolt sits left of the battery, at the sheet's proportions. */
-	if (state->charging) {
-		struct part *bolt = find_part(dark ? "lightning_white" : "lightning");
-		if (bolt) {
-			double bolt_width = part_width(bolt) * scale;
-			double bolt_height = part_height(bolt) * scale;
-			left -= bolt_width + height * 0.15;
-			draw_part(canvas, bolt, left, top + (height - bolt_height) / 2, scale, false, -1);
-		}
+void battery_draw_bolt(struct canvas *canvas, double cx, double cy, double height) {
+	struct part *bolt = find_part("lightning_white");
+	if (bolt && bolt->count) {
+		double scale = height / part_height(bolt);
+		draw_part(canvas, bolt, cx - part_width(bolt) * scale / 2, cy - height / 2,
+			scale, false, -1);
 	}
-	return right - left;
 }
 
 void battery_changed(struct sb_battery_state *state, const struct cn_object *object, bool exists) {
@@ -211,7 +199,8 @@ void battery_changed(struct sb_battery_state *state, const struct cn_object *obj
 	state->present = exists && cn_get_bool(object, "present", false);
 	state->level = (int)cn_get_int(object, "level", 0);
 	state->level = state->level < 0 ? 0 : state->level > 100 ? 100 : state->level;
-	/* A full battery on the charger still shows the bolt. */
+	/* Keep the green fill during a full-charge hold. */
+	state->plugged = cn_get_bool(object, "plugged", false);
 	state->charging = cn_get_bool(object, "charging", false) ||
-		(cn_get_bool(object, "plugged", false) && strcmp(cn_get(object, "status", ""), "full") == 0);
+		(state->plugged && strcmp(cn_get(object, "status", ""), "full") == 0);
 }

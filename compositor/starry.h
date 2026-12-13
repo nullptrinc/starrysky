@@ -7,8 +7,7 @@
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_scene.h>
 
-#define STARRY_SCALE 3
-#define STARRY_STATUS_HEIGHT 28
+#include "../include/starry-display.h"
 #define STARRY_GESTURE_EDGE 28
 #define STARRY_MAX_TOUCH 10
 
@@ -46,6 +45,11 @@ struct starry_server {
 	struct wlr_scene_output_layout *scene_layout;
 	struct wlr_output_layout *output_layout;
 	struct wlr_seat *seat;
+	struct wlr_text_input_manager_v3 *inputs;
+	struct wl_listener new_text_input;
+	struct wlr_text_input_v3 *editor;
+	uint32_t input_serial;
+	bool numeric;
 
 	struct wlr_output *output;
 	struct wlr_scene_output *scene_output;
@@ -91,6 +95,13 @@ struct starry_toplevel {
 uint32_t starry_now_msec(void);
 void starry_show_app(struct starry_server *server, struct starry_toplevel *toplevel, bool slide);
 void starry_go_home(struct starry_server *server, bool animated);
+
+/* input.c */
+void input_init(struct starry_server *server);
+void input_focus(struct starry_server *server, struct wlr_surface *surface);
+void input_panel(struct starry_server *server);
+void input_move_cursor(struct wl_client *, struct wl_resource *, uint32_t, int32_t);
+void input_key(struct wl_client *, struct wl_resource *, uint32_t, const char *);
 
 /* system.c */
 void system_init(struct starry_server *server);

@@ -4,6 +4,7 @@
  * itself needs no root. It runs as root and answers only the starry user,
  * on a SOCK_SEQPACKET socket, one request per connection:
  *
+ *     haptic DISPLAY\nNAME   ->  ok      |  err REASON
  *     app DISPLAY\nID        ->  pid N   |  err REASON
  *     exec DISPLAY\nCOMMAND  ->  pid N   |  err REASON
  *
@@ -13,7 +14,7 @@
  * inside the app's install directory. "exec" runs a catalogue line by
  * /bin/sh as root, as starboard did before packages existed.
  *
- * "starry-launchd --ask app|exec DISPLAY ARGUMENT" sends one request, for testing.
+ * "starry-launchd --ask app|exec|haptic DISPLAY ARGUMENT" sends one request, for testing.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -26,10 +27,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <linux/audit.h>
+#include <stddef.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include "constellation.h"
+#include "keyboard-tactile.h"
 
 #define RUNTIME_DIR "/run/starry"
 #define APPS_DIR "/data/cosmic/apps/"
@@ -107,6 +115,31 @@ static void start_child(void) {
 	setsid();
 }
 
+/* Only phone app children inherit the filter. Deny alternate ABIs and
+ * io_uring socket creation, which would bypass a socket syscall filter. */
+static int restrict_app_radio(void) {
+#if defined(__aarch64__)
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_io_uring_setup, 3, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 3),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_BLUETOOTH, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog program = { .len = sizeof(filter)/sizeof(filter[0]), .filter = filter };
+    if (access("/usr/bin/io-bluetooth", F_OK) == 0) {
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return -1;
+        return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
+    }
+#endif
+    return 0;
+}
+
 static pid_t launch_app(const char *display, const struct app *app) {
 	pid_t pid = fork();
 	if (pid != 0) {
@@ -129,7 +162,7 @@ static pid_t launch_app(const char *display, const struct app *app) {
 	}
 	umask(077);
 	if (chdir(app->home) < 0 || setgroups(0, NULL) < 0 || setgid(app->uid) < 0 ||
-			setuid(app->uid) < 0 || getuid() != app->uid || geteuid() != app->uid) {
+			setuid(app->uid) < 0 || restrict_app_radio() < 0 || getuid() != app->uid || geteuid() != app->uid) {
 		_exit(126);
 	}
 	if (app->qml) {
@@ -150,6 +183,48 @@ static pid_t launch_command(const char *display, const char *command) {
 	setenv("WAYLAND_DISPLAY", display, 1);
 	execl("/bin/sh", "/bin/sh", "-c", command, (char *)NULL);
 	_exit(127);
+}
+
+/* Keep the Qt event loop and broker waits out of the app launcher. */
+static int tactile_fd = -1;
+
+static int start_tactile(void) {
+	int pair[2];
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) < 0) return -1;
+	pid_t pid = fork();
+	if (pid == 0) {
+		start_child();
+		close(pair[0]);
+		if (dup2(pair[1], STDIN_FILENO) < 0) _exit(126);
+		close(pair[1]);
+		execl(STARRY_BINDIR "/starry-tactile", "starry-tactile", (char *)NULL);
+		_exit(127);
+	}
+	close(pair[1]);
+	if (pid < 0) {
+		close(pair[0]);
+		return -1;
+	}
+	return pair[0];
+}
+
+static bool keyboard_haptic(const char *name) {
+	unsigned char cue;
+	if (!strcmp(name, "tap") || !strcmp(name, "space") || !strcmp(name, "erase"))
+		cue = CUE_TAP;
+	else if (!strcmp(name, "shift")) cue = CUE_SHIFT;
+	else if (!strcmp(name, "done")) cue = CUE_DONE;
+	else return false;
+
+	for (int attempt = 0; attempt < 2; ++attempt) {
+		if (tactile_fd < 0) tactile_fd = start_tactile();
+		if (tactile_fd < 0) return false;
+		if (send(tactile_fd, &cue, 1, MSG_DONTWAIT | MSG_NOSIGNAL) == 1) return true;
+		if (errno != EPIPE && errno != ECONNRESET) return false;
+		close(tactile_fd);
+		tactile_fd = -1;
+	}
+	return false;
 }
 
 static void serve(int client, uid_t starry) {
@@ -177,6 +252,10 @@ static void serve(int client, uid_t starry) {
 		struct app app;
 		if (!valid_display(display)) {
 			problem = "display";
+		} else if (strcmp(verb, "haptic") == 0) {
+			const char *result = keyboard_haptic(argument) ? "ok\n" : "err haptic\n";
+			send(client, result, strlen(result), MSG_NOSIGNAL);
+			return;
 		} else if (strcmp(verb, "app") == 0) {
 			problem = find_app(argument, &app);
 			pid = problem ? -1 : launch_app(display, &app);
@@ -213,7 +292,7 @@ static int ask(const char *verb, const char *display, const char *argument) {
 	}
 	ssize_t received = recv(fd, reply, sizeof(reply) - 1, 0);
 	printf("%s", received > 0 ? reply : "no answer\n");
-	return received > 0 && strncmp(reply, "pid ", 4) == 0 ? 0 : 1;
+	return received > 0 && (!strncmp(reply, "pid ", 4) || !strcmp(reply, "ok\n")) ? 0 : 1;
 }
 
 int main(int argc, char **argv) {
@@ -240,6 +319,7 @@ int main(int argc, char **argv) {
 		say("cannot listen on " STARRY_LAUNCH_SOCKET, strerror(errno));
 		return 1;
 	}
+	tactile_fd = start_tactile();
 	for (;;) {
 		int client = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
 		if (client < 0) {

@@ -55,11 +55,21 @@ from the icon when opening an app.
 | `tools/` | `starry-shot`: screenshots through wlr-screencopy |
 | `data/starry-run.in` | starts the compositor through `seatd-launch` |
 
+## Keyboard feedback
+
+Starboard sends named cues to starry-launchd. Its starry-tactile child
+prepares three LunarTactile players for tap, Shift and Done. Space,
+Backspace, entering trackpad mode and holding the island reuse tap. Each
+strike uses the volume rocker’s short Dry+ envelope with active braking,
+including both strikes on Shift and Done. Language switching and
+cursor movement are silent. Only a cue index reaches the player process.
+The launcher can restart it on the next cue without restarting the shell.
+
 ## Building
 
 Dependencies: wlroots 0.20 (DRM, libinput, GLES2, GBM, session), wayland,
 xkbcommon, freetype2, the Constellation client library, meson, ninja,
-wayland-scanner.
+wayland-scanner, a C++20 compiler and LunarTactile 1.2 from Stardust (Qt 6 Core and Qml).
 
 ```sh
 meson setup build --prefix=/opt/starry --libdir=lib

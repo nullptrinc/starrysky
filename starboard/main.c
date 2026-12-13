@@ -211,6 +211,7 @@ static const struct starry_system_v1_listener system_listener = {
 	.output = system_output,
 	.scene = system_scene,
 	.switcher = system_switcher,
+	.keyboard = keyboard_show,
 };
 
 /* ---- launching (the FrontBoard part): reuse a live scene, else start the app ---- */
@@ -224,20 +225,39 @@ const char *sb_app_name_for_pid(struct starboard *sb, pid_t pid) {
 	return NULL;
 }
 
+static int launcher_connect(int flags) {
+	int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | flags, 0);
+	if (fd < 0) return -1;
+	struct sockaddr_un address = { .sun_family = AF_UNIX };
+	snprintf(address.sun_path, sizeof(address.sun_path), "%s", STARRY_LAUNCH_SOCKET);
+	if (connect(fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+/* Feedback is best effort. Never stall typing if the launcher is busy. */
+void sb_haptic(const char *cue) {
+	const char *display = getenv("WAYLAND_DISPLAY");
+	if (!display) return;
+	int fd = launcher_connect(SOCK_NONBLOCK);
+	if (fd < 0) return;
+	char request[128];
+	int length = snprintf(request, sizeof(request), "haptic %s\n%s", display, cue);
+	if (length > 0 && length < (int)sizeof(request))
+		send(fd, request, (size_t)length, MSG_NOSIGNAL);
+	close(fd);
+}
+
 /* Asks starry-launchd to start an installed app ("app", by id) or a
  * catalogue command ("exec"). Returns its pid, 0 when no launcher is
  * running, or -1 when the launcher refused. */
 static pid_t launch_through_daemon(const char *verb, const char *argument) {
 	const char *display = getenv("WAYLAND_DISPLAY");
-	int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
-	struct sockaddr_un address = { .sun_family = AF_UNIX };
-	snprintf(address.sun_path, sizeof(address.sun_path), "%s", STARRY_LAUNCH_SOCKET);
-	if (fd < 0 || !display || connect(fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
-		if (fd >= 0) {
-			close(fd);
-		}
-		return 0;
-	}
+	if (!display) return 0;
+	int fd = launcher_connect(0);
+	if (fd < 0) return 0;
 	struct timeval timeout = { .tv_sec = 2 };
 	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 	char request[4096], reply[64] = "";
@@ -308,7 +328,7 @@ static void reap_children(struct starboard *sb, int fd) {
 	}
 }
 
-/* ---- touch: only the home surface takes input ---- */
+/* ---- touch: route each contact to its original surface ---- */
 
 static struct sb_touch *touch_point(struct starboard *sb, int32_t id) {
 	return id >= 0 && id < SB_MAX_TOUCH ? &sb->touches[id] : NULL;
@@ -327,7 +347,13 @@ static void touch_down(void *data, struct wl_touch *touch, uint32_t serial, uint
 		.start_x = wl_fixed_to_double(x), .start_y = wl_fixed_to_double(y),
 		.x = wl_fixed_to_double(x), .y = wl_fixed_to_double(y),
 	};
-	if (surface == sb->home) {
+	if (surface == sb->status) {
+		status_touch_down(sb, point);
+	} else if (surface == sb->footer) {
+		language_down(sb, point);
+	} else if (surface == sb->keyboard) {
+		keyboard_down(sb, point);
+	} else if (surface == sb->home) {
 		home_touch_down(sb, point);
 	} else if (surface == sb->switcher) {
 		switcher_touch_down(sb, point);
@@ -340,7 +366,13 @@ static void touch_up(void *data, struct wl_touch *touch, uint32_t serial, uint32
 	struct sb_touch *point = touch_point(sb, id);
 	if (point && point->down) {
 		point->down = false;
-		if (sb->touch_surface[id] == sb->home) {
+		if (sb->touch_surface[id] == sb->status) {
+			status_touch_up(sb, point, false);
+		} else if (sb->touch_surface[id] == sb->footer) {
+			language_up(sb, point, false);
+		} else if (sb->touch_surface[id] == sb->keyboard) {
+			keyboard_up(sb, point, false);
+		} else if (sb->touch_surface[id] == sb->home) {
 			home_touch_up(sb, point);
 		} else if (sb->touch_surface[id] == sb->switcher) {
 			switcher_touch_up(sb, point, time);
@@ -362,7 +394,11 @@ static void touch_motion(void *data, struct wl_touch *touch, uint32_t time, int3
 		}
 		point->x = nx;
 		point->y = ny;
-		if (sb->touch_surface[id] == sb->home) {
+		if (sb->touch_surface[id] == sb->status) {
+			status_touch_motion(sb, point);
+		} else if (sb->touch_surface[id] == sb->keyboard) {
+			keyboard_motion(sb, point);
+		} else if (sb->touch_surface[id] == sb->home) {
 			home_touch_motion(sb, point);
 		} else if (sb->touch_surface[id] == sb->switcher) {
 			switcher_touch_motion(sb, point, time);
@@ -380,7 +416,13 @@ static void touch_cancel(void *data, struct wl_touch *touch) {
 		if (point->down) {
 			point->down = false;
 			point->app = -1; /* never a tap */
-			if (sb->touch_surface[id] == sb->home) {
+			if (sb->touch_surface[id] == sb->status) {
+				status_touch_up(sb, point, true);
+			} else if (sb->touch_surface[id] == sb->footer) {
+				language_up(sb, point, true);
+			} else if (sb->touch_surface[id] == sb->keyboard) {
+				keyboard_up(sb, point, true);
+			} else if (sb->touch_surface[id] == sb->home) {
 				home_touch_up(sb, point);
 			} else if (sb->touch_surface[id] == sb->switcher) {
 				switcher_touch_up(sb, point, 0);
@@ -428,7 +470,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 		sb->seat = wl_registry_bind(registry, name, &wl_seat_interface, version < 5 ? version : 5);
 		wl_seat_add_listener(sb->seat, &seat_listener, sb);
 	} else if (strcmp(interface, starry_system_v1_interface.name) == 0) {
-		sb->system = wl_registry_bind(registry, name, &starry_system_v1_interface, 1);
+		sb->system = wl_registry_bind(registry, name, &starry_system_v1_interface, version < 3 ? version : 3);
 		starry_system_v1_add_listener(sb->system, &system_listener, sb);
 	}
 }
@@ -447,7 +489,7 @@ static const char *env_or(const char *name, const char *fallback) {
 }
 
 static int next_timeout(struct starboard *sb) {
-	struct sb_timer *timers[] = { &sb->long_press, &sb->status_tick };
+	struct sb_timer *timers[] = { &sb->long_press, &sb->status_tick, &sb->space_hold, &sb->island_hold, &sb->volume_timer };
 	uint32_t now = sb_now_msec();
 	int timeout = -1;
 	for (size_t i = 0; i < sizeof(timers) / sizeof(timers[0]); i++) {
@@ -461,7 +503,7 @@ static int next_timeout(struct starboard *sb) {
 }
 
 static void run_timers(struct starboard *sb) {
-	struct sb_timer *timers[] = { &sb->long_press, &sb->status_tick };
+	struct sb_timer *timers[] = { &sb->long_press, &sb->status_tick, &sb->space_hold, &sb->island_hold, &sb->volume_timer };
 	uint32_t now = sb_now_msec();
 	for (size_t i = 0; i < sizeof(timers) / sizeof(timers[0]); i++) {
 		if (timers[i]->deadline && (int32_t)(timers[i]->deadline - now) <= 0) {
@@ -511,6 +553,7 @@ int main(void) {
 	}
 	home_create(&sb);
 	status_load_plugins(&sb, env_or("STARRY_PLUGIN_DIR", STARRY_PLUGIN_DIR));
+	keyboard_create(&sb);
 	status_create(&sb);
 	switcher_create(&sb);
 	sb_log("Ready: %dx%d, %d apps, %d status items", sb.width, sb.height,

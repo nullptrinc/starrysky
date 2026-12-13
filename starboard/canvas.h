@@ -26,6 +26,7 @@ void canvas_release(struct canvas *canvas);
 void canvas_vertical_gradient(struct canvas *canvas, uint32_t top, uint32_t bottom);
 void canvas_round_rect(struct canvas *canvas, double x, double y,
 	double width, double height, double radius, uint32_t argb);
+void canvas_wifi(struct canvas *canvas, double cx, double cy, double scale, int level);
 double canvas_text_width(bool bold, double size, const char *text);
 void canvas_text(struct canvas *canvas, bool bold, double size,
 	double x, double baseline, uint32_t argb, const char *text);

@@ -21,7 +21,7 @@
 #define LABEL_HEIGHT 18
 #define COLUMNS 4
 #define ROW_PITCH 92
-#define GRID_TOP (SB_STATUS_HEIGHT + 24)
+#define GRID_TOP (STARRY_STATUS_HEIGHT + 24)
 #define DOCK_MARGIN 12
 #define DOCK_HEIGHT 92
 #define DOCK_MAX 4
@@ -171,8 +171,8 @@ static int app_at(struct starboard *sb, double x, double y) {
 }
 
 static bool in_done_button(struct starboard *sb, double x, double y) {
-	return sb->editing && x >= sb->width - 90 && y >= SB_STATUS_HEIGHT &&
-		y < SB_STATUS_HEIGHT + 40;
+	return sb->editing && x >= sb->width - 90 && y >= STARRY_STATUS_HEIGHT &&
+		y < STARRY_STATUS_HEIGHT + 40;
 }
 
 /* ---- drawing ---- */
@@ -275,7 +275,7 @@ void home_create(struct starboard *sb) {
 	double width = canvas_text_width(true, 14 * s, "Done");
 	canvas_text(sb->done_canvas, true, 14 * s, 32 * s - width / 2, 19 * s, 0xffffffff, "Done");
 	sb_sprite_init(sb, sb->home, &sb->done, NULL);
-	sb_sprite_move(&sb->done, w - 78, SB_STATUS_HEIGHT + 6);
+	sb_sprite_move(&sb->done, w - 78, STARRY_STATUS_HEIGHT + 6);
 
 	sb->dragging = -1;
 	sb->haptic_fd = -1;

@@ -141,7 +141,7 @@ static void system_handle_get_layer_surface(struct wl_client *client,
 	layer->surface = surface;
 	layer->layer = layer_index;
 	layer->resource = wl_resource_create(client, &starry_layer_surface_v1_interface,
-		wl_resource_get_version(resource), id);
+		1, id);
 	wl_resource_set_implementation(layer->resource, &layer_impl, layer, layer_resource_destroy);
 	wlr_surface_set_role_object(surface, layer->resource);
 	layer->tree = wlr_scene_subsurface_tree_create(parent, surface);
@@ -158,6 +158,8 @@ static const struct starry_system_v1_interface system_impl = {
 	.destroy = system_handle_destroy,
 	.get_layer_surface = system_handle_get_layer_surface,
 	.go_home = system_handle_go_home,
+	.key = input_key,
+	.move_cursor = input_move_cursor,
 };
 
 static void system_resource_destroy(struct wl_resource *resource) {
@@ -186,6 +188,7 @@ static void system_bind(struct wl_client *client, void *data, uint32_t version, 
 	wl_resource_set_implementation(resource, &system_impl, server, system_resource_destroy);
 	server->system = resource;
 	system_output_changed(server);
+	input_panel(server);
 	struct starry_toplevel *toplevel;
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
 		system_scene_added(toplevel);
@@ -365,7 +368,7 @@ void system_scene_added(struct starry_toplevel *toplevel) {
 		return;
 	}
 	toplevel->scene = wl_resource_create(wl_resource_get_client(server->system),
-		&starry_scene_v1_interface, wl_resource_get_version(server->system), 0);
+		&starry_scene_v1_interface, 1, 0);
 	wl_resource_set_implementation(toplevel->scene, &scene_impl, toplevel, scene_resource_destroy);
 	starry_system_v1_send_scene(server->system, toplevel->scene);
 	system_scene_info(toplevel);
@@ -462,7 +465,7 @@ void system_init(struct starry_server *server) {
 	system_server = server;
 	wl_list_init(&server->layers);
 	server->system_global = wl_global_create(server->display, &starry_system_v1_interface,
-		1, server, system_bind);
+		3, server, system_bind);
 	wl_display_set_global_filter(server->display, global_filter, server);
 	server->respawn = wl_event_loop_add_timer(wl_display_get_event_loop(server->display),
 		respawn_starboard, server);

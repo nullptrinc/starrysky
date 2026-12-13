@@ -1,7 +1,7 @@
-project('starry', 'c',
+project('starry', 'c', 'cpp',
   license: 'MIT',
   version: '0.2',
-  default_options: ['c_std=gnu11', 'warning_level=2', 'buildtype=release'])
+  default_options: ['c_std=gnu11', 'cpp_std=c++20', 'warning_level=2', 'buildtype=release'])
 
 add_project_arguments('-DWLR_USE_UNSTABLE', '-Wno-unused-parameter',
   '-Wno-missing-field-initializers', language: 'c')
@@ -45,7 +45,7 @@ plugin_include = include_directories('include')
 install_headers('include/starry-plugin.h')
 
 executable('starry-compositor',
-  'compositor/main.c', 'compositor/system.c', protocol_code, protocol_server,
+  'compositor/main.c', 'compositor/system.c', 'compositor/input.c', protocol_code, protocol_server,
   dependencies: [
     dependency('wlroots-0.20'),
     dependency('wayland-server'),
@@ -63,7 +63,7 @@ nanosvg = static_library('nanosvg', 'starboard/nanosvg.c',
   override_options: ['warning_level=0'])
 
 executable('starboard',
-  'starboard/main.c', 'starboard/home.c', 'starboard/status.c', 'starboard/switcher.c',
+  'starboard/main.c', 'starboard/home.c', 'starboard/status.c', 'starboard/volume.c', 'starboard/keyboard.c', 'starboard/switcher.c',
   'starboard/canvas.c', 'starboard/battery.c', 'starboard/icons.c', protocol_code, protocol_client,
   link_with: nanosvg,
   include_directories: plugin_include,
@@ -75,6 +75,12 @@ executable('starboard',
     cc.find_library('dl', required: false),
     math,
   ],
+  install_rpath: rpath,
+  install: true)
+
+executable('starry-tactile', 'launcher/keyboard-tactile.cpp',
+  cpp_args: ['-fPIC'],
+  dependencies: dependency('LunarTactile', version: '>=1.2.0'),
   install_rpath: rpath,
   install: true)
 
@@ -107,6 +113,7 @@ configure_file(input: 'data/sysvinit/starry.in', output: 'starry.init',
 shared_module('wifi', 'plugins/wifi.c',
   name_prefix: '',
   include_directories: plugin_include,
+  dependencies: dependency('libnl-genl-3.0'),
   install: true,
   install_dir: plugin_dir)
 

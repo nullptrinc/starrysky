@@ -117,6 +117,41 @@ void canvas_round_rect(struct canvas *canvas, double x, double y,
 	}
 }
 
+/* Two arcs and a dot. The outer arc brightens between levels three and four. */
+void canvas_wifi(struct canvas *canvas, double cx, double cy, double scale, int level) {
+	double base = cy + 4.5 * scale;
+	int x0 = fmax(0, floor(cx - 9 * scale)), x1 = fmin(canvas->width, ceil(cx + 9 * scale));
+	int y0 = fmax(0, floor(cy - 6 * scale)), y1 = fmin(canvas->height, ceil(cy + 6 * scale));
+	for (int y = y0; y < y1; y++) {
+		for (int x = x0; x < x1; x++) {
+			double dx = fabs(x + 0.5 - cx), dy = base - y - 0.5;
+			double angle = fmin(0.94, atan2(dx, dy));
+			double distance = hypot(dx, dy) - 1.5 * scale;
+			int band = 0;
+			for (int i = 1; i <= 2; i++) {
+				double r = i * 4.7 * scale;
+				double arc = hypot(dx - r * sin(angle), dy - r * cos(angle));
+				if (arc - 1.1 * scale < distance) {
+					distance = arc - 1.1 * scale;
+					band = i;
+				}
+			}
+			double coverage = fmin(1, fmax(0, 0.5 - distance));
+			if (coverage > 0) {
+				uint32_t color = 0xffffffff;
+				if (band && level == 0) {
+					color = 0x88ffffff;
+				} else if (band && (level == 1 || (band == 2 && level == 2))) {
+					color = 0x40ffffff;
+				} else if (band == 2 && level == 3) {
+					color = 0xa0ffffff;
+				}
+				blend(&canvas->pixels[y * canvas->width + x], premultiply(color, coverage));
+			}
+		}
+	}
+}
+
 static uint32_t next_codepoint(const char **text) {
 	const unsigned char *s = (const unsigned char *)*text;
 	uint32_t c = *s++;

@@ -26,7 +26,7 @@ static double card_width(struct starboard *sb) {
 }
 
 static double card_height(struct starboard *sb) {
-	return card_width(sb) * (sb->height - SB_STATUS_HEIGHT) / sb->width;
+	return card_width(sb) * (sb->height - STARRY_STATUS_HEIGHT) / sb->width;
 }
 
 static double card_pitch(struct starboard *sb) {
@@ -43,9 +43,9 @@ static void card_target(struct starboard *sb, int i, double *x, double *y,
 	struct sb_card *card = &sb->cards[i];
 	if (i == sb->opening) {
 		*x = 0;
-		*y = SB_STATUS_HEIGHT;
+		*y = STARRY_STATUS_HEIGHT;
 		*width = sb->width;
-		*height = sb->height - SB_STATUS_HEIGHT;
+		*height = sb->height - STARRY_STATUS_HEIGHT;
 		return;
 	}
 	*width = card_width(sb);
@@ -240,7 +240,7 @@ void switcher_show(struct starboard *sb, int from_y) {
 			card->x = 0;
 			card->y = from_y;
 			card->width = sb->width;
-			card->height = sb->height - SB_STATUS_HEIGHT;
+			card->height = sb->height - STARRY_STATUS_HEIGHT;
 		} else {
 			card->x = x - sb->width * 0.4;
 			card->y = y;

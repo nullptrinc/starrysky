@@ -10,8 +10,8 @@
 
 #define sb_log(format, ...) fprintf(stderr, "starboard: " format "\n", ##__VA_ARGS__)
 
-#define SB_SCALE 3
-#define SB_STATUS_HEIGHT 28
+#include "starry-display.h"
+#define SB_SCALE STARRY_SCALE
 #define SB_MAX_APPS 24
 #define SB_MAX_TOUCH 10
 #define SB_MAX_STATUS_ITEMS 16
@@ -25,6 +25,7 @@ struct sb_battery_state {
 	bool present;
 	int level; /* percent */
 	bool charging;
+	bool plugged;
 	bool saver;
 };
 
@@ -116,7 +117,7 @@ struct starboard {
 	/* The saved order, for packages that announce themselves later. */
 	struct sb_place { char key[SB_APP_ID_MAX]; bool dock; } places[SB_MAX_APPS * 2];
 	int place_count;
-	/* /blinks/system/appearance: which icons to show and the accent to tint them */
+	/* /blinks/appearance: which icons to show and the accent to tint them */
 	enum sb_icon_style icon_style;
 	uint32_t accent;
 	int app_count;
@@ -143,7 +144,25 @@ struct starboard {
 	bool indicator_shown;
 	struct sb_status_item status_items[SB_MAX_STATUS_ITEMS];
 	int status_item_count;
-	struct sb_timer status_tick;
+	struct sb_timer status_tick, island_hold;
+	struct sb_timer volume_timer;
+	struct wl_surface *volume_surface;
+	struct starry_layer_surface_v1 *volume_layer;
+	uint32_t volume_start, volume_until, volume_at, volume_frame, volume_press;
+	bool volume_visible, volume_held;
+	double volume_level, volume_target, volume_offset, volume_speed;
+	double volume_slide, volume_slide_from;
+	int volume_edge;
+	struct sb_touch *island_touch;
+	bool island_pressing;
+	uint32_t island_start;
+	double island_from, island_right;
+	struct wl_callback *status_frame;
+	bool silent, silent_notice, silent_return;
+	uint32_t silent_at;
+	double silent_ring;
+	bool charge_active;
+	uint32_t charge_start;
 	struct cn_client *blinks; /* Constellation, for /blinks/power */
 	struct sb_battery_state battery;
 
@@ -164,7 +183,29 @@ struct starboard {
 	uint32_t switcher_frame_msec;
 
 	struct wl_list scenes;
+
+	struct wl_surface *keyboard;
+	struct starry_layer_surface_v1 *keyboard_layer;
+	uint32_t input_serial;
+	bool numeric, russian, shift, symbols;
+	struct sb_touch *key_touch;
+	struct sb_timer space_hold;
+	bool trackpad;
+	double cursor_x;
+	struct sb_sprite highlight;
+	struct wl_surface *footer;
+	struct starry_layer_surface_v1 *footer_layer;
+	struct sb_touch *language_touch;
 };
+
+/* keyboard.c */
+void keyboard_create(struct starboard *sb);
+void keyboard_show(void *, struct starry_system_v1 *, uint32_t, uint32_t);
+void language_down(struct starboard *, struct sb_touch *);
+void language_up(struct starboard *, struct sb_touch *, bool cancel);
+void keyboard_down(struct starboard *, struct sb_touch *);
+void keyboard_motion(struct starboard *, struct sb_touch *);
+void keyboard_up(struct starboard *, struct sb_touch *, bool cancel);
 
 /* main.c */
 uint32_t sb_now_msec(void);
@@ -177,6 +218,7 @@ void sb_sprite_show(struct sb_sprite *sprite, struct canvas *canvas);
 void sb_sprite_move(struct sb_sprite *sprite, double x, double y);
 void sb_sprite_destroy(struct sb_sprite *sprite);
 const char *sb_app_name_for_pid(struct starboard *sb, pid_t pid);
+void sb_haptic(const char *cue);
 void sb_launch(struct starboard *sb, int index);
 
 /* home.c */
@@ -210,10 +252,15 @@ bool battery_load(const char *svg_path, const char *map_path);
 /* Updates the state from /blinks/power/battery or /blinks/power/saver. */
 void battery_changed(struct sb_battery_state *state, const struct cn_object *object, bool exists);
 /* Draws the battery right-aligned at right; returns the width used, in pixels. */
+void battery_draw_bolt(struct canvas *canvas, double cx, double cy, double height);
 double battery_draw(struct canvas *canvas, double right, double top, double height,
 	const struct sb_battery_state *state, bool dark);
 
 /* status.c */
+void status_touch_down(struct starboard *, struct sb_touch *);
+void status_touch_motion(struct starboard *, struct sb_touch *);
+void status_touch_up(struct starboard *, struct sb_touch *, bool cancelled);
+void volume_changed(struct starboard *sb, const struct cn_object *object);
 void status_create(struct starboard *sb);
 void status_update(struct starboard *sb);
 /* Reads Constellation changes; call when status_blinks_fd() is readable. */

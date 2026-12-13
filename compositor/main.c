@@ -83,6 +83,7 @@ static void animation_step(struct starry_server *server) {
 
 static void set_keyboard_focus(struct starry_server *server, struct starry_toplevel *toplevel) {
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
+	input_focus(server, toplevel ? toplevel->xdg_toplevel->base->surface : NULL);
 	if (!toplevel) {
 		wlr_seat_keyboard_notify_clear_focus(server->seat);
 		return;
@@ -91,6 +92,9 @@ static void set_keyboard_focus(struct starry_server *server, struct starry_tople
 	if (keyboard) {
 		wlr_seat_keyboard_notify_enter(server->seat, toplevel->xdg_toplevel->base->surface,
 			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+	} else {
+		wlr_seat_keyboard_notify_enter(server->seat, toplevel->xdg_toplevel->base->surface,
+			NULL, 0, &(struct wlr_keyboard_modifiers){0});
 	}
 }
 
@@ -642,6 +646,7 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.backend->events.new_input, &server.new_input);
 	server.new_output.notify = new_output;
 	wl_signal_add(&server.backend->events.new_output, &server.new_output);
+	input_init(&server);
 	system_init(&server);
 
 	server.sigchld = wl_event_loop_add_signal(loop, SIGCHLD, handle_sigchld, &server);
